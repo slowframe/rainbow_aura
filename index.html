@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AURA</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:100%; height:100%; overflow:hidden; background:#000; font-family:'Courier New',monospace; }
+
+/* ── PERF VIEW ───────────────────────────────────────────────────────── */
+#perf-view {
+  position:fixed; inset:0; background:#000;
+  display:flex; align-items:center; justify-content:center;
+}
+#perf-view.off { display:none; }
+#canvas-wrap { position:relative; background:#000; }
+#canvas-output { display:block; width:100%; height:100%; }
+
+/* Always-visible chrome */
+#chrome {
+  position:fixed; bottom:18px; right:18px;
+  display:flex; gap:10px; align-items:center;
+  z-index:500;
+}
+
+/* Full perf UI — all sliders + mirror + hide */
+#perf-ui {
+  position:fixed; bottom:18px; left:50%;
+  transform:translateX(-50%);
+  display:flex; align-items:center; gap:12px;
+  z-index:400; white-space:nowrap;
+}
+
+#perf-fps {
+  position:fixed; top:14px; right:18px;
+  color:#00ff8c; font-size:11px; z-index:400;
+}
+#perf-status {
+  position:fixed; top:14px; left:50%; transform:translateX(-50%);
+  color:#00ff8c; font-size:11px; letter-spacing:0.18em;
+  text-transform:uppercase; z-index:400; transition:opacity 1s;
+}
+
+/* ── DEBUG VIEW ──────────────────────────────────────────────────────── */
+#debug-view {
+  position:fixed; inset:0;
+  display:none; flex-direction:column;
+  background:#080808;
+}
+#debug-view.on { display:flex; }
+
+#debug-grid {
+  flex:1; min-height:0;
+  display:grid;
+  grid-template-columns:1fr 1fr 1fr;
+  grid-template-rows:1fr 1fr;
+  gap:4px; padding:4px 4px 0;
+}
+
+.dp {
+  position:relative; background:#000;
+  border:1px solid #222;
+  min-width:0; min-height:0; overflow:hidden;
+}
+.dp canvas {
+  position:absolute; inset:0;
+  width:100%; height:100%;
+  object-fit:contain;
+}
+.dplabel {
+  position:absolute; top:5px; left:8px;
+  color:#00ff8c; font-size:10px;
+  letter-spacing:0.15em; text-transform:uppercase;
+  z-index:2; pointer-events:none;
+  text-shadow:0 0 8px rgba(0,255,140,0.5);
+}
+
+/* panel 5 (ghost composite in debug) */
+#dp5 { position:relative; }
+
+/* ctrl panel replaces 6th grid cell */
+#ctrl-panel {
+  background:#000; border:1px solid #222;
+  padding:10px 12px;
+  display:flex; flex-direction:column; gap:6px;
+  overflow-y:auto; min-width:0;
+}
+
+#debug-log {
+  height:64px; flex-shrink:0;
+  background:#030303; border-top:1px solid #111;
+  padding:4px 10px; overflow-y:auto;
+  font-size:9px; color:#00cc70; line-height:1.7;
+}
+
+/* ── STATS (debug) ───────────────────────────────────────────────────── */
+#stats {
+  position:fixed; top:8px; left:8px;
+  background:rgba(0,0,0,0.92); border:1px solid #1e1e1e;
+  padding:8px 12px; font-size:10px; color:#00cc70;
+  line-height:2.2; z-index:300; min-width:155px; display:none;
+}
+#stats.on { display:block; }
+.sr { display:flex; justify-content:space-between; gap:14px; }
+.sv { color:#00ff8c; font-weight:bold; }
+
+/* ── UI WIDGETS ──────────────────────────────────────────────────────── */
+.pill {
+  background:rgba(0,255,140,0.08);
+  border:1px solid rgba(0,255,140,0.22);
+  color:#00dd78;
+  font-family:'Courier New',monospace;
+  font-size:11px; letter-spacing:0.13em; text-transform:uppercase;
+  padding:7px 15px; border-radius:20px;
+  cursor:pointer; transition:all 0.15s; user-select:none;
+}
+.pill:hover { background:rgba(0,255,140,0.15); color:#00ff8c; }
+.pill.on {
+  background:rgba(0,255,140,0.18); color:#00ff8c;
+  border-color:rgba(0,255,140,0.45);
+  text-shadow:0 0 10px rgba(0,255,140,0.6);
+}
+
+.cr { display:flex; align-items:center; gap:8px; }
+.cr label {
+  color:#00ee80; font-size:11px; letter-spacing:0.1em;
+  text-transform:uppercase; min-width:60px; flex-shrink:0;
+}
+.cr input[type=range] {
+  -webkit-appearance:none; appearance:none;
+  flex:1; min-width:0; height:3px;
+  background:rgba(0,255,140,0.2);
+  border-radius:2px; outline:none; cursor:pointer;
+}
+.cr input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance:none; width:14px; height:14px;
+  border-radius:50%; background:#00ff8c;
+  box-shadow:0 0 8px rgba(0,255,140,0.8); cursor:pointer;
+}
+.cv {
+  color:#00ff8c; font-size:11px; font-weight:bold;
+  min-width:34px; text-align:right; flex-shrink:0;
+}
+.pr { display:flex; gap:8px; flex-wrap:wrap; padding-top:6px; }
+.clabel {
+  color:#00ee80; font-size:10px; letter-spacing:0.15em;
+  text-transform:uppercase; padding-bottom:4px;
+  text-shadow:0 0 6px rgba(0,255,140,0.4);
+}
+</style>
+</head>
+<body>
+
+<!-- ── PERF VIEW ─────────────────────────────────────────────────────── -->
+<div id="perf-view">
+  <div id="canvas-wrap">
+    <canvas id="canvas-output"></canvas>
+  </div>
+</div>
+
+<div id="perf-status">INITIALIZING</div>
+<div id="perf-fps"></div>
+
+<!-- Always-visible chrome: mode toggle sits bottom-right in both modes -->
+<div id="chrome">
+  <div class="pill"  id="btn-debug">DEBUG</div>
+  <div class="pill"  id="btn-perf" style="display:none">PERF MODE</div>
+</div>
+
+<!-- Full perf UI: mirror -->
+<div id="perf-ui">
+  <div class="pill on" id="btn-mirror">MIRROR</div>
+</div>
+
+<!-- ── DEBUG VIEW ────────────────────────────────────────────────────── -->
+<div id="debug-view">
+  <div id="debug-grid">
+
+    <!-- Row 1 -->
+    <div class="dp">
+      <div class="dplabel">A1 · MORPH CLOSE</div>
+      <canvas id="dc1"></canvas>
+    </div>
+    <div class="dp">
+      <div class="dplabel">B1 · BLUR + THRESHOLD</div>
+      <canvas id="dc2"></canvas>
+    </div>
+    <div class="dp">
+      <div class="dplabel">C1 · EROSION RINGS (JS)</div>
+      <canvas id="dc3"></canvas>
+    </div>
+
+    <!-- Row 2 -->
+    <div class="dp">
+      <div class="dplabel">A2 · GHOST COMPOSITE</div>
+      <canvas id="dc5"></canvas>
+    </div>
+    <div class="dp" id="dp5">
+      <div class="dplabel">B2 · GHOST + GRADIENT BG</div>
+      <canvas id="dc5b"></canvas>
+    </div>
+    <div id="ctrl-panel">
+      <div class="clabel">CONTROLS</div>
+      <div class="cr"><label>stripe px</label> <input type="range" id="d-stripe"   min="2"  max="36"   value="9"   step="1">  <span class="cv" id="dv-stripe">9</span></div>
+      <div class="cr"><label>morph r</label>   <input type="range" id="d-morph"    min="0"  max="10"   value="3"   step="1">  <span class="cv" id="dv-morph">3</span></div>
+      <div class="cr"><label>blur r</label>    <input type="range" id="d-blur"     min="0"  max="20"   value="10"  step="1">  <span class="cv" id="dv-blur">10</span></div>
+      <div class="cr"><label>threshold</label> <input type="range" id="d-thresh"   min="5"  max="90"   value="40"  step="1">  <span class="cv" id="dv-thresh">40%</span></div>
+      <div class="cr"><label>conf</label>      <input type="range" id="d-conf"     min="10" max="200"  value="80"  step="5">  <span class="cv" id="dv-conf">80</span></div>
+      <div class="cr"><label>frame skip</label><input type="range" id="d-rate"     min="1"  max="6"    value="2"   step="1">  <span class="cv" id="dv-rate">2</span></div>
+      <div class="cr"><label>ghost</label>     <input type="range" id="d-gint"     min="50" max="1000" value="100" step="50"> <span class="cv" id="dv-gint">0.1s</span></div>
+      <div class="cr"><label>fade</label>      <input type="range" id="d-gfade"    min="500" max="8000" value="4000" step="250"><span class="cv" id="dv-gfade">4.0s</span></div>
+      <div class="cr"><label>top alpha</label> <input type="range" id="d-topalpha" min="10" max="100"  value="85"  step="5">  <span class="cv" id="dv-topalpha">0.85</span></div>
+      <div class="cr"><label>falloff</label>   <input type="range" id="d-falloff"  min="20" max="95"   value="78"  step="1">  <span class="cv" id="dv-falloff">0.78</span></div>
+      <div class="pr">
+        <div class="pill on" id="dbtn-mirror">MIRROR</div>
+      </div>
+    </div>
+
+  </div>
+  <div id="debug-log"></div>
+</div>
+
+<!-- ── STATS (debug only) ─────────────────────────────────────────────── -->
+<div id="stats">
+  <div class="sr"><span>render fps</span>  <span class="sv" id="s-fps">—</span></div>
+  <div class="sr"><span>seg fps</span>     <span class="sv" id="s-seg">—</span></div>
+  <div class="sr"><span>fg pixels</span>   <span class="sv" id="s-fg">—</span></div>
+  <div class="sr"><span>ghost frames</span><span class="sv" id="s-ghost">—</span></div>
+  <div class="sr"><span>pipeline ms</span><span class="sv" id="s-pipe">—</span></div>
+</div>
+
+<!-- hidden processing elements -->
+<video    id="video"   style="position:fixed;opacity:0;pointer-events:none;width:1px;height:1px" playsinline autoplay muted></video>
+<canvas   id="cv-seg"  style="position:fixed;opacity:0;pointer-events:none;width:1px;height:1px"></canvas>
+<canvas   id="cv-read" style="position:fixed;opacity:0;pointer-events:none;width:1px;height:1px"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js" crossorigin="anonymous"></script>
+<script>
+'use strict';
+
+// ── RESOLUTIONS ─────────────────────────────────────────────────────
+const SEG_W = 320, SEG_H = 240;   // MediaPipe input — small = fast seg
+const SW    = 480, SH    = 360;   // processing + output
+
+// ── RAINBOW PALETTE (R=outermost band, V=innermost) ──────────────────
+const RAINBOW = [
+  [255,  26,   0],  // R
+  [255, 136,   0],  // O
+  [255, 220,   0],  // Y
+  [  0, 200,  60],  // G
+  [  0, 100, 255],  // B
+  [ 50,   0, 180],  // I
+  [130,   0, 180],  // V
+];
+
+// ── TUNABLE PARAMETERS ───────────────────────────────────────────────
+const cfg = {
+  stripeW:     9,     // EDT distance per color band (pixels)
+  morphR:      3,     // morphological close radius
+  blurR:      10,     // gaussian blur radius for edge softening
+  thresh:     0.40,   // re-threshold level after blur (0–1)
+  maskConf:   80,     // MediaPipe confidence threshold (0–255)
+  frameSkip:   1,     // rAF ticks between segmentation dispatches
+  ghostInt:  100,     // ms between ghost frame captures
+  ghostFade: 4000,    // ms before a frame expires
+  topAlpha:  0.85,    // alpha of the newest (top) ghost frame
+  falloff:   0.78,    // per-step alpha multiplier toward older frames
+  mirrored:  true,
+};
+
+// ── GHOST FRAME BUFFER ───────────────────────────────────────────────
+const GHOST_MAX  = 50;  // pool size: ghostInt(100ms) × 50 = 5s coverage
+
+// Pre-allocate canvas pool — avoids per-frame GC churn
+const ghostPool = Array.from({length: GHOST_MAX}, () => {
+  const c = document.createElement('canvas');
+  c.width = SW; c.height = SH;
+  return { c, ctx: c.getContext('2d') };
+});
+let ghostFrames  = [];  // active frames: [{c, born}, ...]
+let ghostPoolIdx = 0;
+let lastGhostT   = 0;
+
+// ── RUNTIME STATE ────────────────────────────────────────────────────
+let segReady    = false;
+let segPending  = false;
+let pendingMask = null;
+let tickCount   = 0;
+let isDebug     = false;
+let rafN=0, rafT=performance.now();
+let segN=0, segT=performance.now();
+let ringThrottle = 0; // only redraw C1 every N pipeline calls
+
+// ── TYPED BUFFERS (allocated once at SW×SH) ──────────────────────────
+const binA  = new Uint8Array(SW * SH);   // binary mask
+const dilA  = new Uint8Array(SW * SH);   // morph dilate scratch
+const eroA  = new Uint8Array(SW * SH);   // morph erode scratch
+const finM  = new Uint8Array(SW * SH);   // final mask after blur+thresh
+const blrT  = new Float32Array(SW * SH); // gaussian blur horizontal pass
+const blrO  = new Float32Array(SW * SH); // gaussian blur output
+// rgba buffer for reading back WebGL output into ghost pool
+const rgba  = new Uint8ClampedArray(SW * SH * 4);
+// pre-allocated ring debug buffers — avoids per-frame GC
+const ringPrev = new Uint8Array(SW * SH);
+const ringCur  = new Uint8Array(SW * SH);
+const lumData  = new Uint8Array(SW * SH); // GL texture upload buffer
+
+// ── CANVAS REFERENCES ────────────────────────────────────────────────
+const video   = document.getElementById('video');
+
+const cvSeg   = document.getElementById('cv-seg');
+cvSeg.width = SEG_W; cvSeg.height = SEG_H;
+const ctxSeg  = cvSeg.getContext('2d');
+
+// Upscale canvas: seg mask (SEG_W×SEG_H) → processing res (SW×SH)
+// Bilinear scaling naturally softens the pixelated mask edge
+const cvUp    = document.createElement('canvas');
+cvUp.width = SW; cvUp.height = SH;
+const ctxUp   = cvUp.getContext('2d', { willReadFrequently: true });
+
+const cvRead  = document.getElementById('cv-read');
+cvRead.width = SW; cvRead.height = SH;
+const ctxRead = cvRead.getContext('2d', { willReadFrequently: true });
+
+const cvMain  = document.getElementById('canvas-output');
+cvMain.width = SW; cvMain.height = SH;
+const ctxMain = cvMain.getContext('2d');
+
+// WebGL canvas — offscreen, same size as processing res
+// Shader does distance estimation + ROYGBIV colorization
+const cvGL  = document.createElement('canvas');
+cvGL.width  = SW; cvGL.height = SH;
+const gl    = cvGL.getContext('webgl') || cvGL.getContext('experimental-webgl');
+
+// Fallback flag — if WebGL unavailable, keep JS erosion pipeline
+const useGL = !!gl;
+
+// Debug display canvases
+function mkDC(id) {
+  const c = document.getElementById(id);
+  c.width = SW; c.height = SH;
+  return c.getContext('2d');
+}
+const dc1 = mkDC('dc1'), dc2 = mkDC('dc2'), dc3 = mkDC('dc3');
+const dc5 = mkDC('dc5'), dc5b = mkDC('dc5b');
+
+// ── WEBGL SETUP ──────────────────────────────────────────────────────
+// Fragment shader: samples the mask texture, estimates inward distance
+// using a multi-tap neighbourhood search (jump flood approximation),
+// then maps distance to ROYGBIV band color.
+let glProgram, glMaskTex, glPosBuffer;
+let glUniRes, glUniStripe, glUniColors, glUniTime, glUniSpeed;
+
+const VERT_SRC = `
+  attribute vec2 aPos;
+  varying vec2 vUv;
+  void main() {
+    vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);  // flip Y for canvas coords
+    gl_Position = vec4(aPos, 0.0, 1.0);
+  }
+`;
+
+// Fragment shader — jump flood distance estimation
+// Takes the binary mask, estimates distance from edge in texture-space,
+// maps to stripe bands, outputs ROYGBIV color with transparent background.
+const FRAG_SRC = `
+  precision mediump float;
+  uniform sampler2D uMask;
+  uniform vec2      uRes;        // texture resolution
+  uniform float     uStripe;     // stripe width in pixels
+  uniform vec3      uColors[7];  // ROYGBIV palette
+  uniform float     uTime;       // seconds elapsed
+  uniform float     uSpeed;      // rotation speed (bands/sec)
+
+  varying vec2 vUv;
+
+  // Estimate distance from mask edge using 16-tap neighbourhood
+  // at multiple radii (jump flood inspired)
+  float maskDist(vec2 uv) {
+    float val = texture2D(uMask, uv).r;
+    if (val < 0.5) return 0.0; // background
+
+    vec2 px = 1.0 / uRes;
+    float minDist = uStripe * 8.0; // start large
+
+    // Sample at increasing radii to find nearest background pixel
+    float found = 0.0;
+    for (float r = 1.0; r <= 72.0; r += 1.0) {
+      // 8 directions per radius level
+      for (float a = 0.0; a < 8.0; a++) {
+        float angle = a * 0.7854; // pi/4
+        vec2 offset = vec2(cos(angle), sin(angle)) * r * px;
+        float s = texture2D(uMask, uv + offset).r;
+        if (s < 0.5) {
+          minDist = min(minDist, r);
+          found = 1.0;
+        }
+      }
+      if (found > 0.5 && r > minDist + 2.0) break;
+    }
+    return minDist;
+  }
+
+  void main() {
+    float dist = maskDist(vUv);
+    if (dist < 0.5) {
+      gl_FragColor = vec4(0.0); // transparent background
+      return;
+    }
+    // Map distance to band index with time-based color cycling
+    // Pixels deeper than 7 bands from edge = black body interior
+    if (dist >= uStripe * 7.0) {
+      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+      return;
+    }
+    float bandF = mod(dist / uStripe + uTime * uSpeed, 7.0);
+    int band = int(bandF);
+    if (band > 6) band = 6;
+
+    vec3 col = uColors[0];
+    if (band == 1) col = uColors[1];
+    if (band == 2) col = uColors[2];
+    if (band == 3) col = uColors[3];
+    if (band == 4) col = uColors[4];
+    if (band == 5) col = uColors[5];
+    if (band == 6) col = uColors[6];
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+function initGL() {
+  if (!useGL) { log('WebGL not available — using JS fallback', '#fa0'); return; }
+
+  function compileShader(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      log('Shader error: ' + gl.getShaderInfoLog(s), '#f44');
+      return null;
+    }
+    return s;
+  }
+
+  const vert = compileShader(gl.VERTEX_SHADER,   VERT_SRC);
+  const frag = compileShader(gl.FRAGMENT_SHADER, FRAG_SRC);
+  if (!vert || !frag) return;
+
+  glProgram = gl.createProgram();
+  gl.attachShader(glProgram, vert);
+  gl.attachShader(glProgram, frag);
+  gl.linkProgram(glProgram);
+  if (!gl.getProgramParameter(glProgram, gl.LINK_STATUS)) {
+    log('GL link error: ' + gl.getProgramInfoLog(glProgram), '#f44');
+    return;
+  }
+  gl.useProgram(glProgram);
+
+  // Full-screen quad
+  glPosBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, glPosBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER,
+    new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(glProgram, 'aPos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  // Uniforms
+  glUniRes    = gl.getUniformLocation(glProgram, 'uRes');
+  glUniStripe = gl.getUniformLocation(glProgram, 'uStripe');
+  glUniColors = gl.getUniformLocation(glProgram, 'uColors[0]');
+  glUniTime   = gl.getUniformLocation(glProgram, 'uTime');
+  glUniSpeed  = gl.getUniformLocation(glProgram, 'uSpeed');
+
+  // Mask texture
+  glMaskTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, glMaskTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  // Set static uniforms
+  gl.uniform2f(glUniRes, SW, SH);
+  gl.uniform1f(glUniSpeed, 0.15); // full rotation every ~7s
+
+  // ROYGBIV colors as flat float array
+  const cols = RAINBOW.flatMap(([r,g,b]) => [r/255, g/255, b/255]);
+  gl.uniform3fv(glUniColors, cols);
+
+  gl.viewport(0, 0, SW, SH);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+  log('WebGL initialized — GPU pipeline active');
+}
+
+// Render finM mask through GL shader → cvGL canvas
+const glStartTime = performance.now();
+function glRenderMask() {
+  gl.useProgram(glProgram);
+  gl.uniform1f(glUniStripe, cfg.stripeW);
+  gl.uniform1f(glUniTime, (performance.now() - glStartTime) / 1000.0);
+
+  // Upload finM as luminance texture
+  for (let i = 0; i < SW * SH; i++) lumData[i] = finM[i] ? 255 : 0;
+
+  gl.bindTexture(gl.TEXTURE_2D, glMaskTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE,
+    SW, SH, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, lumData);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, glPosBuffer);
+  const aPos = gl.getAttribLocation(glProgram, 'aPos');
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  gl.disable(gl.BLEND);  // no accumulation between frames
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.flush();
+}
+
+// ── OUTPUT CANVAS SIZING ─────────────────────────────────────────────
+// Scales canvas-wrap to fill viewport while preserving aspect ratio.
+// (object-fit:contain is unreliable on canvas elements)
+function sizeOutput() {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const aspect = SW / SH;
+  let w = vw, h = vw / aspect;
+  if (h > vh) { h = vh; w = vh * aspect; }
+  const wrap = document.getElementById('canvas-wrap');
+  wrap.style.width  = w + 'px';
+  wrap.style.height = h + 'px';
+}
+sizeOutput();
+window.addEventListener('resize', sizeOutput);
+
+// ── LOG ──────────────────────────────────────────────────────────────
+const logEl = document.getElementById('debug-log');
+let logLines = [];
+function log(msg, col = '#00aa55') {
+  const t = (performance.now() / 1000).toFixed(2);
+  logLines.push(`<span style="color:${col}">[${t}] ${msg}</span>`);
+  if (logLines.length > 60) logLines.shift();
+  logEl.innerHTML = logLines.join('<br>');
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// ── CONTROLS ─────────────────────────────────────────────────────────
+// Syncs a slider pair (perf + debug) to a cfg key with optional formatting.
+function syncSlider(perfId, debugId, valIds, key, fmt) {
+  function handle(v) {
+    cfg[key] = v;
+    const str = fmt ? fmt(v) : String(v);
+    valIds.forEach(id => { const el = document.getElementById(id); if (el) el.textContent = str; });
+    if (perfId)  { const el = document.getElementById(perfId);  if (el) el.value = v; }
+    if (debugId) { const el = document.getElementById(debugId); if (el) el.value = v; }
+  }
+  if (perfId)  document.getElementById(perfId) .addEventListener('input', e => handle(parseFloat(e.target.value)));
+  if (debugId) document.getElementById(debugId).addEventListener('input', e => handle(parseFloat(e.target.value)));
+}
+
+const msToS = v => (v / 1000).toFixed(1) + 's';
+const pct   = v => Math.round(v) + '%';
+const dec2  = v => (v / 100).toFixed(2);
+
+syncSlider(null,         'd-stripe',   ['dv-stripe'],   'stripeW');
+syncSlider(null,         'd-conf',     ['dv-conf'],     'maskConf');
+syncSlider(null,         'd-gint',     ['dv-gint'],     'ghostInt',  msToS);
+syncSlider(null,         'd-gfade',    ['dv-gfade'],    'ghostFade', msToS);
+syncSlider(null,         'd-morph',    ['dv-morph'],                  'morphR');
+syncSlider(null,         'd-blur',     ['dv-blur'],                   'blurR');
+syncSlider(null,         'd-rate',     ['dv-rate'],                   'frameSkip');
+
+// Thresh, topalpha, falloff: sliders store 0–100 integers but cfg needs 0–1.
+// Single explicit listeners handle both cfg update and display label.
+document.getElementById('d-thresh').addEventListener('input',   e => {
+  const v = parseFloat(e.target.value);
+  cfg.thresh   = v / 100;
+  document.getElementById('dv-thresh').textContent = (v/100).toFixed(2) + ' → ' + Math.round(v) + '%';
+});
+document.getElementById('d-topalpha').addEventListener('input', e => {
+  const v = parseFloat(e.target.value);
+  cfg.topAlpha = v / 100;
+  document.getElementById('dv-topalpha').textContent = (v/100).toFixed(2);
+});
+document.getElementById('d-falloff').addEventListener('input',  e => {
+  const v = parseFloat(e.target.value);
+  cfg.falloff  = v / 100;
+  document.getElementById('dv-falloff').textContent = (v/100).toFixed(2);
+});
+
+function setMirror(v) {
+  cfg.mirrored = v;
+  ['btn-mirror','dbtn-mirror'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.classList.toggle('on', v);
+  });
+}
+document.getElementById('btn-mirror') .addEventListener('click', () => setMirror(!cfg.mirrored));
+document.getElementById('dbtn-mirror').addEventListener('click', () => setMirror(!cfg.mirrored));
+
+function setDebug(v) {
+  isDebug = v;
+  document.getElementById('debug-view').classList.toggle('on',  v);
+  document.getElementById('perf-view') .classList.toggle('off', v);
+  document.getElementById('stats')     .classList.toggle('on',  v);
+  document.getElementById('btn-debug') .style.display = v ? 'none' : '';
+  document.getElementById('btn-perf')  .style.display = v ? '' : 'none';
+  document.getElementById('perf-fps')  .style.display = v ? 'none' : '';
+}
+document.getElementById('btn-debug').addEventListener('click', () => setDebug(true));
+document.getElementById('btn-perf') .addEventListener('click', () => setDebug(false));
+
+// ── MEDIAPIPE ────────────────────────────────────────────────────────
+const mp = new SelfieSegmentation({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}`
+});
+mp.setOptions({ modelSelection: 1, selfieMode: false });
+mp.onResults(r => {
+  segPending = false;
+  segN++;
+  if (r && r.segmentationMask) pendingMask = r.segmentationMask;
+});
+
+// ── CAMERA ───────────────────────────────────────────────────────────
+async function startCamera() {
+  const st = document.getElementById('perf-status');
+  try {
+    st.textContent = 'REQUESTING CAMERA';
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+      audio: false
+    });
+    video.srcObject = stream;
+    await new Promise(r => video.onloadedmetadata = r);
+    await video.play();
+    log(`Camera: ${video.videoWidth}×${video.videoHeight}`);
+    st.textContent = 'LOADING MODEL';
+    await mp.initialize();
+    segReady = true;
+    log('Model ready — stand in frame');
+    st.textContent = 'STAND IN FRAME';
+    setTimeout(() => st.style.opacity = '0', 3000);
+    requestAnimationFrame(loop);
+  } catch (e) {
+    st.textContent = 'ERROR: ' + e.message;
+    log('Camera error: ' + e.message, '#a44');
+  }
+}
+
+// ── VIDEO DRAW (aspect-preserving center crop) ───────────────────────
+// Crops video to target aspect ratio before scaling, so 16:9 → 4:3
+// doesn't stretch vertically.
+function drawVideoCropped(ctx, targetW, targetH) {
+  const vw = video.videoWidth  || 640;
+  const vh = video.videoHeight || 480;
+  const targetAspect = targetW / targetH;
+  const videoAspect  = vw / vh;
+  let sx = 0, sy = 0, sw = vw, sh = vh;
+  if (videoAspect > targetAspect) {
+    sw = Math.round(vh * targetAspect);
+    sx = Math.round((vw - sw) / 2);
+  } else {
+    sh = Math.round(vw / targetAspect);
+    sy = Math.round((vh - sh) / 2);
+  }
+  ctx.save();
+  if (cfg.mirrored) {
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, sx, sy, sw, sh, -targetW, 0, targetW, targetH);
+  } else {
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+  }
+  ctx.restore();
+}
+
+// ── MAIN LOOP ────────────────────────────────────────────────────────
+function loop() {
+  requestAnimationFrame(loop);
+  if (!segReady) return;
+
+  const now = performance.now();
+  rafN++; tickCount++;
+
+  // Dispatch segmentation on throttle
+  if (!segPending && tickCount >= cfg.frameSkip) {
+    tickCount = 0;
+    segPending = true;
+    ctxSeg.clearRect(0, 0, SEG_W, SEG_H);
+    drawVideoCropped(ctxSeg, SEG_W, SEG_H);
+    mp.send({ image: cvSeg }).catch(() => { segPending = false; });
+  }
+
+  // Process incoming mask — updates ghost buffer
+  if (pendingMask) {
+    const m = pendingMask;
+    pendingMask = null;
+    const _pt = performance.now();
+    pipeline(m);
+    const _pd = (performance.now()-_pt).toFixed(1);
+    if (isDebug) {
+      const el = document.getElementById('s-pipe');
+      if (el) el.textContent = _pd + 'ms';
+    }
+  }
+
+  // Composite ghost frames on every rAF tick for smooth alpha animation
+  // Perf mode: gradient bg (black bottom → blue top) then ghost composite
+  const grad = ctxMain.createLinearGradient(0, SH, 0, 0);
+  grad.addColorStop(0, '#000000');
+  grad.addColorStop(1, '#001a4d');
+  ctxMain.globalAlpha = 1;
+  ctxMain.fillStyle = grad;
+  ctxMain.fillRect(0, 0, SW, SH);
+  renderGhostNoFill(ctxMain, now);
+  if (isDebug) {
+    renderGhost(dc5, now);
+    // B2: same gradient bg
+    const grad2 = dc5b.createLinearGradient(0, SH, 0, 0);
+    grad2.addColorStop(0, '#000000');
+    grad2.addColorStop(1, '#001a4d');
+    dc5b.globalAlpha = 1;
+    dc5b.fillStyle = grad2;
+    dc5b.fillRect(0, 0, SW, SH);
+    renderGhostNoFill(dc5b, now);
+  }
+
+  // FPS display
+  if (now - rafT >= 1000) {
+    const rf = Math.round(rafN * 1000 / (now - rafT));
+    const sf = Math.round(segN * 1000 / (now - segT));
+    document.getElementById('perf-fps').textContent = rf + ' fps';
+    document.getElementById('s-fps').textContent = rf;
+    document.getElementById('s-seg').textContent = sf;
+    rafN = 0; rafT = now;
+    segN = 0; segT = now;
+  }
+}
+
+// ── PIPELINE ─────────────────────────────────────────────────────────
+// mask → binary → morph close → blur+threshold → erosion rings → ghost buffer
+function pipeline(maskCanvas) {
+
+  // Upscale mask from SEG_W×SEG_H → SW×SH via bilinear interpolation
+  // This smooths the pixelated seg mask edge before any processing
+  ctxUp.clearRect(0, 0, SW, SH);
+  ctxUp.drawImage(maskCanvas, 0, 0, SW, SH);
+
+  // Read upscaled mask pixels
+  ctxRead.clearRect(0, 0, SW, SH);
+  ctxRead.drawImage(cvUp, 0, 0, SW, SH);
+  const raw = ctxRead.getImageData(0, 0, SW, SH).data;
+
+  // Binary threshold on R channel (MediaPipe grayscale mask)
+  let fg = 0;
+  for (let i = 0; i < SW * SH; i++) {
+    binA[i] = raw[i * 4] > cfg.maskConf ? 1 : 0;
+    if (binA[i]) fg++;
+  }
+  document.getElementById('s-fg').textContent = fg;
+
+  if (fg < 200) { clearOutput(); return; }
+
+  // Morphological close — fills holes, smooths noise
+  let morphed = binA;
+  if (cfg.morphR > 0) {
+    morphDilate(binA, SW, SH, cfg.morphR, dilA);
+    morphErode(dilA, SW, SH, cfg.morphR, eroA);
+    morphed = eroA;
+  }
+  if (isDebug) putMask(dc1, morphed);
+
+  // Gaussian blur + re-threshold — softens pixelated mask edges
+  if (cfg.blurR > 0) {
+    gaussBlur(morphed, SW, SH, cfg.blurR, blrT, blrO);
+    for (let i = 0; i < SW * SH; i++) finM[i] = blrO[i] > cfg.thresh ? 1 : 0;
+  } else {
+    finM.set(morphed);
+  }
+  if (isDebug) putMask(dc2, finM);
+
+  // Debug C1: erosion ring structure — throttled, pre-allocated buffers
+  if (isDebug && (++ringThrottle % 8 === 0)) {
+    const ringId = dc3.createImageData(SW, SH);
+    const ringD  = ringId.data;
+    ringPrev.set(finM);
+    for (let band = RAINBOW.length - 1; band >= 0; band--) {
+      morphErode(ringPrev, SW, SH, cfg.stripeW, ringCur);
+      const [r, g, b] = RAINBOW[band];
+      for (let i = 0; i < SW * SH; i++) {
+        if (ringPrev[i] && !ringCur[i]) {
+          ringD[i*4] = r; ringD[i*4+1] = g; ringD[i*4+2] = b; ringD[i*4+3] = 255;
+        }
+      }
+      if (band === 0) {
+        for (let i = 0; i < SW * SH; i++) {
+          if (ringCur[i]) { ringD[i*4] = r; ringD[i*4+1] = g; ringD[i*4+2] = b; ringD[i*4+3] = 255; }
+        }
+      }
+      ringPrev.set(ringCur);
+    }
+    dc3.putImageData(ringId, 0, 0);
+  }
+  let frameCanvas; // the canvas to pull into ghost buffer
+
+  if (useGL && glProgram) {
+    // GPU path — render finM through shader → cvGL
+    glRenderMask();
+    frameCanvas = cvGL;
+
+  } else {
+    // JS fallback — original erosion ring approach
+    for (let i = 0; i < SW * SH; i++) {
+      const p = i * 4;
+      rgba[p] = rgba[p+1] = rgba[p+2] = 0; rgba[p+3] = 0;
+    }
+    const eroRingFB = new Uint8Array(SW * SH);
+    const eroPrevFB = new Uint8Array(SW * SH);
+    eroPrevFB.set(finM);
+    for (let band = RAINBOW.length - 1; band >= 0; band--) {
+      morphErode(eroPrevFB, SW, SH, cfg.stripeW, eroRingFB);
+      const [r, g, b] = RAINBOW[band];
+      for (let i = 0; i < SW * SH; i++) {
+        if (eroPrevFB[i] && !eroRingFB[i]) {
+          const p = i * 4;
+          rgba[p] = r; rgba[p+1] = g; rgba[p+2] = b; rgba[p+3] = 255;
+        }
+      }
+      if (band === 0) {
+        for (let i = 0; i < SW * SH; i++) {
+          if (eroRingFB[i]) {
+            const p = i * 4;
+            rgba[p] = r; rgba[p+1] = g; rgba[p+2] = b; rgba[p+3] = 255;
+          }
+        }
+      }
+      eroPrevFB.set(eroRingFB);
+    }
+    // Write to a temp canvas for ghost buffer
+    const fbCanvas = document.createElement('canvas');
+    fbCanvas.width = SW; fbCanvas.height = SH;
+    fbCanvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), SW, SH), 0, 0);
+    frameCanvas = fbCanvas;
+  }
+
+  // Push frame into ghost buffer at configured interval
+  const now = performance.now();
+  if (now - lastGhostT >= cfg.ghostInt) {
+    lastGhostT = now;
+    const slot = ghostPool[ghostPoolIdx++ % GHOST_MAX];
+    slot.ctx.clearRect(0, 0, SW, SH);
+    slot.ctx.drawImage(frameCanvas, 0, 0, SW, SH);
+    ghostFrames.push({ c: slot.c, born: now });
+    if (ghostFrames.length > GHOST_MAX) ghostFrames.shift();
+    document.getElementById('s-ghost').textContent = ghostFrames.length;
+  }
+}
+
+// ── GHOST COMPOSITOR ─────────────────────────────────────────────────
+// Alpha is position-based across the stack rather than purely time-based,
+// giving a clean visible gradient at all times regardless of motion speed.
+// Newest frame = topAlpha, each step older multiplies by falloff.
+// Frames older than ghostFade are expired and skipped.
+function renderGhost(ctx, now) {
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, SW, SH);
+
+  const n = ghostFrames.length;
+  if (n === 0) return;
+
+  const cutoff = now - cfg.ghostFade;
+
+  // Draw oldest first (bottom of stack), newest last (top)
+  for (let i = 0; i < n; i++) {
+    const f = ghostFrames[i];
+    if (f.born < cutoff) continue;
+    const stepsFromTop = (n - 1) - i;  // 0 = newest
+    const alpha = cfg.topAlpha * Math.pow(cfg.falloff, stepsFromTop);
+    if (alpha < 0.01) continue;
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(f.c, 0, 0);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Ghost composite without fill — caller draws background first
+function renderGhostNoFill(ctx, now) {
+  const n = ghostFrames.length;
+  if (n === 0) return;
+  const cutoff = now - cfg.ghostFade;
+  ctx.globalCompositeOperation = 'source-over';
+  for (let i = 0; i < n; i++) {
+    const f = ghostFrames[i];
+    if (f.born < cutoff) continue;
+    const stepsFromTop = (n - 1) - i;
+    const alpha = cfg.topAlpha * Math.pow(cfg.falloff, stepsFromTop);
+    if (alpha < 0.01) continue;
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(f.c, 0, 0);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function clearOutput() {
+  ctxMain.fillStyle = '#000';
+  ctxMain.fillRect(0, 0, SW, SH);
+  if (isDebug) [dc1, dc2, dc3, dc5, dc5b].forEach(c => { c.fillStyle='#000'; c.fillRect(0,0,SW,SH); });
+}
+
+// ── MORPHOLOGY ───────────────────────────────────────────────────────
+function morphDilate(src, W, H, r, dst) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = 0;
+    outer: for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const nx = x+dx, ny = y+dy;
+      if (nx>=0 && nx<W && ny>=0 && ny<H && src[ny*W+nx]) { v=1; break outer; }
+    }
+    dst[y*W+x] = v;
+  }
+}
+function morphErode(src, W, H, r, dst) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = 1;
+    outer: for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const nx = x+dx, ny = y+dy;
+      if (nx<0 || nx>=W || ny<0 || ny>=H || !src[ny*W+nx]) { v=0; break outer; }
+    }
+    dst[y*W+x] = v;
+  }
+}
+
+// ── GAUSSIAN BLUR (separable 1D passes) ──────────────────────────────
+function gaussBlur(src, W, H, r, tmp, out) {
+  const sigma = Math.max(r * 0.5, 0.5);
+  const ksize = r * 2 + 1;
+  const k = new Float32Array(ksize);
+  let ks = 0;
+  for (let i = 0; i < ksize; i++) {
+    const x = i - r;
+    k[i] = Math.exp(-(x*x) / (2*sigma*sigma));
+    ks += k[i];
+  }
+  for (let i = 0; i < ksize; i++) k[i] /= ks;
+  // Horizontal pass
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = 0;
+    for (let ki = 0; ki < ksize; ki++) {
+      const nx = Math.min(Math.max(x + ki - r, 0), W-1);
+      v += src[y*W + nx] * k[ki];
+    }
+    tmp[y*W + x] = v;
+  }
+  // Vertical pass
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = 0;
+    for (let ki = 0; ki < ksize; ki++) {
+      const ny = Math.min(Math.max(y + ki - r, 0), H-1);
+      v += tmp[ny*W + x] * k[ki];
+    }
+    out[y*W + x] = v;
+  }
+}
+
+// ── DEBUG CANVAS HELPERS ─────────────────────────────────────────────
+function putMask(ctx, mask) {
+  const id = ctx.createImageData(SW, SH);
+  for (let i = 0; i < SW*SH; i++) {
+    const v = mask[i] * 255;
+    id.data[i*4] = v; id.data[i*4+1] = v; id.data[i*4+2] = v; id.data[i*4+3] = 255;
+  }
+  ctx.putImageData(id, 0, 0);
+}
+
+
+initGL();
+startCamera();
+</script>
+</body>
+</html>
