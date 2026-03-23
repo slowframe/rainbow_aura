@@ -1,4 +1,4 @@
-# AURA
+# Rainbow Aura
 
 A single-file browser app that extracts your body silhouette from a live webcam feed and renders it as an inward-radiating ROYGBIV rainbow aura. Ghost frames accumulate and fade, giving movement a persistent afterimage trail. No build step, no server — open the HTML file and stand in frame.
 
